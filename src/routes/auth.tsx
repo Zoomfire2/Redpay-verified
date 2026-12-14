@@ -1,15 +1,26 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable/index";
 import { toast } from "sonner";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { authEmailForIdentifier, friendlyAuthError, normalizeLoginIdentifier } from "@/lib/auth-helpers";
 
 const searchSchema = z.object({ mode: z.enum(["login", "signup"]).catch("signup") });
 
 export const Route = createFileRoute("/auth")({
-  head: () => ({ meta: [{ title: "Sign in — RedPay" }, { name: "description", content: "Sign in or create your RedPay account." }] }),
+  head: () => ({
+    meta: [
+      { title: "Sign in or create an account — RedPay" },
+      { name: "description", content: "Sign in to your RedPay account or create an account to continue." },
+      { property: "og:title", content: "Sign in or create an account — RedPay" },
+      { property: "og:description", content: "Sign in to your RedPay account or create an account to continue." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   validateSearch: searchSchema,
   component: AuthPage,
 });
@@ -19,6 +30,35 @@ function AuthPage() {
   const navigate = useNavigate();
   const [isSignup, setIsSignup] = useState(mode === "signup");
   const [welcome, setWelcome] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void supabase.auth.getUser().then(({ data, error }) => {
+      if (active && !error && data.user) {
+        void navigate({ to: "/dashboard", replace: true });
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [navigate]);
+
+  async function signInWithGoogle() {
+    setGoogleLoading(true);
+    try {
+      const result = await lovable.auth.signInWithOAuth("google", {
+        redirect_uri: `${window.location.origin}/auth`,
+      });
+      if (result.error) throw result.error;
+      if (result.redirected) return;
+
+      const { data, error } = await supabase.auth.getUser();
+      if (error || !data.user) throw new Error("Google sign-in did not finish.");
+      await navigate({ to: "/dashboard", replace: true });
+    } catch {
+      toast.error("Google sign-in couldn't be completed. Please try again.");
+      setGoogleLoading(false);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
@@ -35,20 +75,20 @@ function AuthPage() {
 
           {isSignup
             ? <SignupForm onDone={() => setWelcome(true)} />
-            : <LoginForm onDone={() => navigate({ to: "/dashboard" })} />}
+            : <LoginForm onDone={() => navigate({ to: "/dashboard", replace: true })} />}
 
           <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
             <div className="flex-1 h-px bg-border" /> OR <div className="flex-1 h-px bg-border" />
           </div>
-          <button
-            onClick={async () => {
-              const res = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin + "/dashboard" });
-              if (res.error) toast.error("Google sign-in failed");
-            }}
-            className="w-full py-2.5 rounded-full border border-border bg-background hover:bg-card font-medium text-sm flex items-center justify-center gap-2"
+          <Button
+            type="button"
+            variant="outline"
+            disabled={googleLoading}
+            onClick={() => { void signInWithGoogle(); }}
+            className="w-full h-auto gap-2 rounded-full border-[#8E918F] bg-[#131314] px-3 py-2.5 font-medium text-[#E3E3E3] hover:bg-[#131314] hover:text-[#E3E3E3] [&_svg]:!size-[18px]"
           >
-            <GoogleIcon /> Continue with Gmail
-          </button>
+            <GoogleIcon /> {googleLoading ? "Connecting…" : "Continue with Google"}
+          </Button>
         </div>
       </div>
       {welcome && <PremiumWelcome onGo={() => navigate({ to: "/dashboard" })} />}
@@ -79,7 +119,14 @@ function PremiumWelcome({ onGo }: { onGo: () => void }) {
 
 
 function GoogleIcon() {
-  return <svg width="16" height="16" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.1 29.2 35 24 35c-6.1 0-11-4.9-11-11s4.9-11 11-11c2.8 0 5.4 1.1 7.4 2.8l5.7-5.7C33.6 6.5 29 4.5 24 4.5 13.2 4.5 4.5 13.2 4.5 24S13.2 43.5 24 43.5 43.5 34.8 43.5 24c0-1.2-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c2.8 0 5.4 1.1 7.4 2.8l5.7-5.7C33.6 6.5 29 4.5 24 4.5 16.4 4.5 9.8 8.8 6.3 14.7z"/><path fill="#4CAF50" d="M24 43.5c5 0 9.5-1.9 12.9-5l-6-4.9C29 35.1 26.6 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.7 39.5 16.3 43.5 24 43.5z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.7 2-2 3.7-3.6 5l6 4.9c-.4.4 6.3-4.6 6.3-13.9 0-1.2-.1-2.4-.4-3.5z"/></svg>;
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" className="!size-[18px] shrink-0">
+      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+      <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+    </svg>
+  );
 }
 
 function LoginForm({ onDone }: { onDone: () => void }) {
@@ -89,34 +136,31 @@ function LoginForm({ onDone }: { onDone: () => void }) {
   const [loading, setLoading] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    const loginIdentifier = normalizeLoginIdentifier(username);
+    if (!loginIdentifier) {
+      toast.error("Enter your username or email address.");
+      return;
+    }
     setLoading(true);
     try {
-      // Admin shortcut: hardcoded credentials bypass to /admin panel
-      if (username === "SavageEc" && password === "savage001") {
-        const adminEmail = "savageec@redpay.ng";
-        const { error: signInErr } = await supabase.auth.signInWithPassword({ email: adminEmail, password });
-        if (signInErr) {
-          const { error: signUpErr } = await supabase.auth.signUp({
-            email: adminEmail, password,
-            options: { data: { username: "SavageEc", full_name: "Savage Admin" } },
-          });
-          if (signUpErr && !/registered/i.test(signUpErr.message)) throw signUpErr;
-          await supabase.auth.signInWithPassword({ email: adminEmail, password });
+      let email = authEmailForIdentifier(loginIdentifier);
+      if (!loginIdentifier.includes("@")) {
+        try {
+          const { data: profile } = await supabase.from("profiles").select("email").eq("username", loginIdentifier).maybeSingle();
+          if (profile?.email?.trim()) email = profile.email.trim().toLowerCase();
+        } catch {
+          // A profile lookup is optional; the normalized signup address remains the fallback.
         }
-        toast.success("Admin access granted");
-        window.location.href = "/admin";
+      }
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        toast.error(friendlyAuthError(error));
         return;
       }
-      // Lookup email from username
-      const { data: p } = await supabase.from("profiles").select("email").eq("username", username).maybeSingle();
-      const email = p?.email ?? (username.includes("@") ? username : `${username}@redpay.ng`);
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) throw error;
       toast.success("Welcome back!");
       onDone();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Sign-in failed";
-      toast.error(msg);
+    } catch (error) {
+      toast.error(friendlyAuthError(error));
     } finally { setLoading(false); }
   }
   return (
@@ -151,7 +195,7 @@ function SignupForm({ onDone }: { onDone: () => void }) {
     if (form.password.length < 6) return toast.error("Password must be at least 6 characters");
     setLoading(true);
     try {
-      const email = `${form.username.toLowerCase()}@redpay.ng`;
+      const email = authEmailForIdentifier(form.username);
       const { error } = await supabase.auth.signUp({
         email, password: form.password,
         options: {
